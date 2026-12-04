@@ -16,6 +16,8 @@ export default function InnerLayout() {
     switch (pathname) {
       case '/dashboard':
         return 'Welcome To ANANDA Admin Portal !';
+      case '/barcode-correction':
+        return 'Barcode Flap Correction & Data Verification';
       case '/students':
       case '/Students':
         return 'Student Directory & Verification';

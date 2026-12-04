@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   Layers,
   Users,
+  ScanLine,
   FileText,
   User,
   Sliders,
@@ -37,6 +38,7 @@ export default function Sidebar({ isMobileOpen, setIsMobileOpen }) {
 
   const navItems = [
     { label: 'Dashboard', path: '/dashboard', icon: Layers },
+    { label: 'Barcode Correction', path: '/barcode-correction', icon: ScanLine },
     { label: 'Students', path: '/students', icon: Users },
     { label: 'Audit Logs', path: '/audit-logs', icon: FileText },
     { label: 'Profile', path: '/profile', icon: User },

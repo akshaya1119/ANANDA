@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Users,
+  ScanLine,
   ShieldCheck,
   ClipboardList,
   User,
@@ -21,6 +22,14 @@ export default function Dashboard() {
     : 'Active';
 
   const stats = [
+    {
+      title: 'Barcode Flap Correction',
+      value: 'Error Verification',
+      description: 'Online flap image inspection & algorithm validation',
+      icon: ScanLine,
+      color: 'border-violet-200 text-violet-700 bg-violet-50',
+      action: () => navigate('/barcode-correction'),
+    },
     {
       title: 'Student Directory',
       value: 'Access Records',

@@ -9,6 +9,7 @@ import StudentsPage from '@/pages/Students/StudentsPage';
 import AuditLogsPage from '@/pages/AuditLogs/AuditLogsPage';
 import Profile from '@/pages/Profile/Profile';
 import Settings from '@/pages/Settings/Settings';
+import BarcodeCorrectionPage from '@/pages/BarcodeCorrection/BarcodeCorrectionPage';
 import '@/App.css';
 
 function App() {
@@ -26,6 +27,7 @@ function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/students" element={<StudentsPage />} />
             <Route path="/Students" element={<Navigate to="/students" replace />} />
+            <Route path="/barcode-correction" element={<BarcodeCorrectionPage />} />
             <Route path="/audit-logs" element={<AuditLogsPage />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/settings" element={<Settings />} />
