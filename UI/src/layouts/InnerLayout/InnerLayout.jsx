@@ -13,9 +13,14 @@ export default function InnerLayout() {
   const location = useLocation();
 
   const getPageTitle = (pathname) => {
+    if (pathname.startsWith('/masters')) {
+      return 'Master Tables & Bulk Import';
+    }
     switch (pathname) {
       case '/dashboard':
         return 'Welcome To ANANDA Admin Portal !';
+      case '/projects':
+        return 'Examination Projects & Copy Management';
       case '/barcode-correction':
         return 'Barcode Flap Correction & Data Verification';
       case '/students':

@@ -2,7 +2,7 @@ import axios from 'axios';
 import { secureStorage } from '@/utils/secureStorage';
 
 // Read API Base URL from env variable (fallback to http://localhost:5131/api)
-let rawUrl = import.meta.env.VITE_API_URL ;
+let rawUrl = import.meta.env.VITE_API_URL || 'http://localhost:5131/api';
 rawUrl = rawUrl.replace(/\/+$/, '');
 const baseURL = rawUrl.endsWith('/api') ? rawUrl : `${rawUrl}/api`;
 
@@ -21,7 +21,13 @@ API.interceptors.request.use(
       config.url = config.url.replace(/^\/api/, '');
     }
 
-    const token = secureStorage.getItem('token');
+    if (config.data instanceof FormData && config.headers) {
+      delete config.headers['Content-Type'];
+    }
+
+    const token =
+      secureStorage.getItem('ananda_admin_token') ||
+      secureStorage.getItem('token');
     if (token && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }

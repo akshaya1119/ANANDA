@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Layers,
+  FolderKanban,
   Users,
   ScanLine,
+  Database,
   FileText,
   User,
   Sliders,
@@ -13,9 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useProject } from '@/context/ProjectContext';
 
 export default function Sidebar({ isMobileOpen, setIsMobileOpen }) {
   const { user, logout } = useAuth();
+  const { activeProject, isAdmin } = useProject();
   const location = useLocation();
 
   // Load saved collapsed state from localStorage
@@ -38,7 +42,9 @@ export default function Sidebar({ isMobileOpen, setIsMobileOpen }) {
 
   const navItems = [
     { label: 'Dashboard', path: '/dashboard', icon: Layers },
+    { label: 'Projects', path: '/projects', icon: FolderKanban },
     { label: 'Barcode Correction', path: '/barcode-correction', icon: ScanLine },
+    { label: 'Masters & Import', path: '/masters', icon: Database },
     { label: 'Students', path: '/students', icon: Users },
     { label: 'Audit Logs', path: '/audit-logs', icon: FileText },
     { label: 'Profile', path: '/profile', icon: User },
@@ -123,8 +129,18 @@ export default function Sidebar({ isMobileOpen, setIsMobileOpen }) {
           </nav>
         </div>
 
-        {/* Sidebar Footer - User Profile & Logout */}
+        {/* Sidebar Footer - Active Project, User Profile & Logout */}
         <div className="p-3 border-t border-slate-800 space-y-2">
+          {(!isCollapsed || isMobileOpen) && activeProject && (
+            <div className="px-2.5 py-2 rounded-lg bg-indigo-950/60 border border-indigo-800/60 overflow-hidden">
+              <div className="text-[10px] uppercase tracking-wider text-indigo-300 font-semibold">
+                Active Project
+              </div>
+              <div className="text-xs font-semibold text-white truncate">
+                {activeProject.ProjectName}
+              </div>
+            </div>
+          )}
           {(!isCollapsed || isMobileOpen) && user && (
             <div className="flex items-center gap-3 p-2 rounded-lg bg-slate-800/40 border border-slate-800/80 overflow-hidden">
               <div className="flex items-center justify-center w-8 h-8 rounded-full bg-slate-700 text-white font-bold text-xs shrink-0">
@@ -135,7 +151,7 @@ export default function Sidebar({ isMobileOpen, setIsMobileOpen }) {
                   {user.FullName || user.UserName || 'Administrator'}
                 </span>
                 <span className="text-[10px] text-slate-400 truncate">
-                  {user.Role || 'Admin'}
+                  {isAdmin ? 'Admin' : 'Operator'}
                 </span>
               </div>
             </div>
