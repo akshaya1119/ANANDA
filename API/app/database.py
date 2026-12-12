@@ -72,3 +72,49 @@ def init_postgres_schema() -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_copy_coding_bcode ON copy_coding (bcode);"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_barcode_locks_exp ON barcode_locks (expires_at, locked_by);"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_corr_log_barcode_id ON barcode_correction_log (barcode_id, corrected_at DESC);"))
+
+        # Master tables indexes
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_college_subjects_clg_crs ON college_subjects (college_id, course_id, semester);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_copyreceiving_ctr_pap ON copyreceiving (center_code, paper_code);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_centre_clg_crs ON exam_centre (college_id, course_id, centre_id);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_form_enroll ON exam_form (enroll_no);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_form_clg_crs ON exam_form (college_id, course_id, semester);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_marks_rollno ON exam_marks (rollno);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_marks_enroll ON exam_marks (enroll_no);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_marks_barcode ON exam_marks (barcode);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exam_marks_conf_code ON exam_marks (conf_code);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_scheme_crs_sem ON scheme (course_id, semester, pap_code);"))
+
+        # Idempotent column additions for project-based workflow integration
+        alter_statements = [
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(30) NOT NULL DEFAULT 'operator';",
+            "UPDATE users SET role = 'admin' WHERE LOWER(username) = 'akmish';",
+            "UPDATE users SET role = 'operator' WHERE LOWER(username) <> 'akmish' AND NOT EXISTS (SELECT 1 FROM project_audit_logs WHERE operation IN ('CREATE_USER', 'UPDATE_USER'));",
+            "ALTER TABLE barcodes ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "ALTER TABLE regdata ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS paper_name VARCHAR(255);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS paper_code_part VARCHAR(30);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS serial_number_part VARCHAR(30);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS serial_int INTEGER;",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS center_code VARCHAR(50);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS course_id VARCHAR(50);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS college_id VARCHAR(50);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS starting_omr_no VARCHAR(20);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS workflow_type VARCHAR(50);",
+            "ALTER TABLE copy_coding ADD COLUMN IF NOT EXISTS status VARCHAR(30) DEFAULT 'CONFIRMED';",
+            "ALTER TABLE copyreceiving ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "ALTER TABLE copyreceiving ADD COLUMN IF NOT EXISTS paper_name VARCHAR(255);",
+            "ALTER TABLE copyreceiving ADD COLUMN IF NOT EXISTS updated_by VARCHAR(100);",
+            "ALTER TABLE copyreceiving ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;",
+            "ALTER TABLE exam_centre ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "ALTER TABLE scheme ADD COLUMN IF NOT EXISTS project_id INTEGER;",
+            "CREATE INDEX IF NOT EXISTS ix_barcodes_project_id ON barcodes (project_id);",
+            "CREATE INDEX IF NOT EXISTS ix_regdata_project_id ON regdata (project_id);",
+            "CREATE INDEX IF NOT EXISTS ix_copy_coding_project_id ON copy_coding (project_id);",
+            "CREATE INDEX IF NOT EXISTS ix_copyreceiving_project_id ON copyreceiving (project_id);",
+            "CREATE INDEX IF NOT EXISTS ix_exam_centre_project_id ON exam_centre (project_id);",
+            "CREATE INDEX IF NOT EXISTS ix_scheme_project_id ON scheme (project_id);",
+        ]
+        for stmt in alter_statements:
+            conn.execute(text(stmt))

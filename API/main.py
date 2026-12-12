@@ -6,7 +6,17 @@ import uvicorn
 
 from app.config import get_settings
 from app.database import init_postgres_schema
-from app.routers import auth, barcode_correction, dashboard, health
+from app.routers import (
+    auth,
+    barcode_correction,
+    copy_workflow,
+    dashboard,
+    health,
+    masters,
+    project_barcodes,
+    project_reports,
+    projects,
+)
 
 settings = get_settings()
 
@@ -54,6 +64,10 @@ async def normalize_route_casing(request: Request, call_next):
         request.scope["path"] = "/api/health" + path[len("/api/health"):]
     elif lower.startswith("/api/dashboard"):
         request.scope["path"] = "/api/dashboard" + path[len("/api/dashboard"):]
+    elif lower.startswith("/api/masters"):
+        request.scope["path"] = "/api/masters" + path[len("/api/masters"):]
+    elif lower.startswith("/api/projects"):
+        request.scope["path"] = "/api/projects" + path[len("/api/projects"):]
     return await call_next(request)
 
 
@@ -61,6 +75,11 @@ app.include_router(auth.router)
 app.include_router(health.router)
 app.include_router(dashboard.router)
 app.include_router(barcode_correction.router)
+app.include_router(masters.router)
+app.include_router(projects.router)
+app.include_router(copy_workflow.router)
+app.include_router(project_barcodes.router)
+app.include_router(project_reports.router)
 
 
 @app.get("/", include_in_schema=False)

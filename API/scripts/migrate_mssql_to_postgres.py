@@ -1,8 +1,9 @@
 """
 One-Time Migration Utility: SQL Server (SSMS) -> PostgreSQL
 Transfers Users, AdminLogs, BARCODES, REGDATA, COPY_CODING,
-BARCODE_CORRECTION_LOG, and BARCODE_LOCKS in fast 50,000-row COPY chunks
-while preserving IDs and resetting PostgreSQL identity sequences.
+BARCODE_CORRECTION_LOG, BARCODE_LOCKS, SCHEME, and EXAM_MARKS
+in fast 50,000-row COPY chunks while preserving IDs and resetting
+PostgreSQL identity sequences.
 """
 import argparse
 import csv
@@ -156,6 +157,114 @@ TABLE_SPECS = [
             ("EXPIRES_AT", "expires_at"),
         ],
     },
+    {
+        "pg_table": "scheme",
+        "mssql_table": "[dbo].[SCHEME]",
+        "pk": "id",
+        "has_seq": True,
+        "columns": [
+            ("ID", "id"),
+            ("EXAM_MODE", "exam_mode"),
+            ("COURSE_ID", "course_id"),
+            ("COURSE_NAME", "course_name"),
+            ("SEMESTER", "semester"),
+            ("SUB_TYPE", "sub_type"),
+            ("SUB_CODE", "sub_code"),
+            ("SUB_NAME", "sub_name"),
+            ("PAP_CODE", "pap_code"),
+            ("PAP_NAME", "pap_name"),
+            ("PAP_TYPE", "pap_type"),
+            ("MM", "mm"),
+            ("PM", "pm"),
+            ("CREDIT", "credit"),
+            ("MRK_FLD", "mrk_fld"),
+            ("SUB_MAX", "sub_max"),
+            ("SUB_MIN", "sub_min"),
+            ("ELECTIVE", "elective"),
+            ("ELECT_COUNT", "elect_count"),
+            ("ELECT_REMARKS", "elect_remarks"),
+            ("STYPE", "stype"),
+            ("CONF_CODE", "conf_code"),
+            ("SORT", "sort"),
+            ("GRP", "grp"),
+            ("COMP", "comp"),
+            ("EXAM_DATE", "exam_date"),
+            ("EXAM_TIME", "exam_time"),
+            ("CONF_OLD", "conf_old"),
+            ("PAGES", "pages"),
+        ],
+    },
+    {
+        "pg_table": "exam_marks",
+        "mssql_table": "[dbo].[EXAM_MARKS]",
+        "pk": "id",
+        "has_seq": True,
+        "columns": [
+            ("ID", "id"),
+            ("COLLEGE_ID", "college_id"),
+            ("COLLEGE_NAME", "college_name"),
+            ("CENTER_ID", "center_id"),
+            ("CENTER_PR", "center_pr"),
+            ("CENTER_NAME", "center_name"),
+            ("ADM_SESSION", "adm_session"),
+            ("YEAR", "year"),
+            ("EXAM_MODE", "exam_mode"),
+            ("COURSE_ID", "course_id"),
+            ("COURSE_NAME", "course_name"),
+            ("SEMESTER", "semester"),
+            ("ENROLL_NO", "enroll_no"),
+            ("HONSUB", "honsub"),
+            ("HONOURS", "honours"),
+            ("ROLLNO", "rollno"),
+            ("STUDENT_TYPE", "student_type"),
+            ("NAME", "name"),
+            ("FNAME", "fname"),
+            ("MNAME", "mname"),
+            ("GENDER", "gender"),
+            ("DOB", "dob"),
+            ("CATEGORY", "category"),
+            ("RELIGION", "religion"),
+            ("MINORITY", "minority"),
+            ("PWD", "pwd"),
+            ("MOBILE", "mobile"),
+            ("PHOTO", "photo"),
+            ("SIGN", "sign"),
+            ("SUB_CODE", "sub_code"),
+            ("SUB_NAME", "sub_name"),
+            ("SUB_TYPE", "sub_type"),
+            ("STYPE", "stype"),
+            ("PAPER_CODE", "paper_code"),
+            ("CONF_CODE", "conf_code"),
+            ("PAPER_NAME", "paper_name"),
+            ("PAP_TYPE", "pap_type"),
+            ("MM", "mm"),
+            ("PM", "pm"),
+            ("VERIFY", "verify"),
+            ("MARK1", "mark1"),
+            ("MRK1_BY", "mrk1_by"),
+            ("MRK1_AT", "mrk1_at"),
+            ("MARK2", "mark2"),
+            ("MRK2_BY", "mrk2_by"),
+            ("MRK2_AT", "mrk2_at"),
+            ("MRK_LOCK", "mrk_lock"),
+            ("MRK_LOCK_BY", "mrk_lock_by"),
+            ("MRK_LOCK_AT", "mrk_lock_at"),
+            ("BARCODE", "barcode"),
+            ("OMR_NO", "omr_no"),
+            ("OMR_SR", "omr_sr"),
+            ("LOCK", "lock"),
+            ("EWS", "ews"),
+            ("MRK_DT", "mrk_dt"),
+            ("COURSE_SHRT", "course_shrt"),
+            ("RSF", "rsf"),
+            ("PAP_SR", "pap_sr"),
+            ("CREDIT", "credit"),
+            ("COADING", "coading"),
+            ("REMARK", "remark"),
+            ("GRP", "grp"),
+            ("PRMRK_LAST_DT", "prmrk_last_dt"),
+        ],
+    },
 ]
 
 NULL_SENTINEL = r"\N"
@@ -175,12 +284,13 @@ def ensure_postgres_database(host: str, port: int, user: str, password: str, dbn
 
 
 def apply_schema(pg_conn) -> None:
-    schema_file = BASE_DIR / "migrations" / "001_postgres_schema.sql"
-    sql_text = schema_file.read_text(encoding="utf-8")
-    with pg_conn.cursor() as cur:
-        cur.execute(sql_text)
-    pg_conn.commit()
-    print("Applied PostgreSQL schema 001_postgres_schema.sql.")
+    migrations_dir = BASE_DIR / "migrations"
+    for schema_file in sorted(migrations_dir.glob("*.sql")):
+        sql_text = schema_file.read_text(encoding="utf-8")
+        with pg_conn.cursor() as cur:
+            cur.execute(sql_text)
+        pg_conn.commit()
+        print(f"Applied PostgreSQL schema {schema_file.name}.")
 
 
 def mssql_table_exists(ms_cur, mssql_table: str) -> bool:

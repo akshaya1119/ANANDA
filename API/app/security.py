@@ -9,13 +9,16 @@ settings = get_settings()
 security_scheme = HTTPBearer(auto_error=False)
 
 
-def create_access_token(user_id: str, username: str, full_name: str) -> str:
+def create_access_token(
+    user_id: str, username: str, full_name: str, role: str = "operator"
+) -> str:
     now = datetime.now(timezone.utc)
     expire = now + timedelta(hours=settings.JWT_EXPIRE_HOURS)
     payload: Dict[str, Any] = {
         "nameid": user_id,
         "unique_name": username,
         "FullName": full_name,
+        "role": role or "operator",
         "nbf": int(now.timestamp()),
         "exp": int(expire.timestamp()),
         "iat": int(now.timestamp()),
@@ -55,3 +58,14 @@ def get_current_user(
             detail="Authorization header missing.",
         )
     return decode_access_token(credentials.credentials)
+
+
+def require_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    username = (current_user.get("unique_name") or "").strip().lower()
+    role = (current_user.get("role") or "").strip().lower()
+    if role == "admin" or username == "akmish":
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Administrator privileges are required for this operation.",
+    )
