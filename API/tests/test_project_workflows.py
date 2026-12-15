@@ -22,7 +22,7 @@ from app.routers import project_barcodes as pb_router  # noqa: E402
 from app.routers import project_reports as pr_router  # noqa: E402
 from app.routers import projects as proj_router  # noqa: E402
 from app.security import decode_access_token, require_admin  # noqa: E402
-from app.services.dat_decoder import DatFormatSpec, decode_dat_content  # noqa: E402
+from app.services.dat_decoder import DatFormatSpec, decode_dat_content, resolve_dat_format  # noqa: E402
 from app.services.omr_allocation_service import generate_omr_sequence  # noqa: E402
 
 
@@ -100,6 +100,28 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[1].barcode, "54130201585")
         self.assertEqual(rows[1].rollno, "243314130694")
         self.assertFalse(rows[2].is_valid)
+
+        # Verify DATA_94, DATA_102, DATA_131 presets
+        line_94 = (" " * 40) + "21102500513" + (" " * 19) + "510101" + "243314130694" + "RF"
+        rec94 = decode_dat_content(line_94, resolve_dat_format({}, {"preset": "DATA_94"}))[0]
+        self.assertTrue(rec94.is_valid)
+        self.assertEqual(rec94.barcode, "21102500513")
+        self.assertEqual(rec94.paper_code, "510101")
+        self.assertEqual(rec94.rollno, "243314130694")
+
+        line_102 = (" " * 40) + "21102500514" + (" " * 28) + "510102" + "243314130695" + "RF"
+        rec102 = decode_dat_content(line_102, resolve_dat_format({}, {"preset": "DATA_102"}))[0]
+        self.assertTrue(rec102.is_valid)
+        self.assertEqual(rec102.barcode, "21102500514")
+        self.assertEqual(rec102.paper_code, "510102")
+        self.assertEqual(rec102.rollno, "243314130695")
+
+        line_131 = (" " * 40) + "21102500515" + (" " * 57) + "510103" + "243314130696" + "RF"
+        rec131 = decode_dat_content(line_131, resolve_dat_format({}, {"preset": "DATA_131"}))[0]
+        self.assertTrue(rec131.is_valid)
+        self.assertEqual(rec131.barcode, "21102500515")
+        self.assertEqual(rec131.paper_code, "510103")
+        self.assertEqual(rec131.rollno, "243314130696")
 
     def test_rbac_and_project_config_validation(self):
         with self.assertRaises(HTTPException) as ctx:
@@ -212,36 +234,79 @@ class ProjectWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(dup.status_code, 400)
 
-        # DAT file upload
+        # DAT extraction formats, preview, and upload (course & folder eliminated)
+        fmts = pb_router.list_dat_extraction_formats(pid, self.db, self.op_claims)
+        self.assertEqual([p["key"] for p in fmts["Presets"]], ["NEP_FLAP", "DATA_94", "DATA_102", "DATA_131"])
+
         dat_path = Path(self.tmpdir.name) / "flap.dat"
         dat_path.write_text(
             "011000001001112426001Y  5330     1    S 123456000012433141306940000000000000RF\n"
+            "011000001001112426001Y  5330     1    S 123456000022433141306950000000000000RF\n"
             "011000001001112426001Y  5330     1    S 123456000022433141306950000000000000RF\n"
             "011000001001112426001Y  5330     1    S 123456*0003243314130696000000000000RF\n",
             encoding="utf-8",
         )
         with dat_path.open("rb") as fh:
+            up_prev = UploadFile(file=fh, filename="flap.dat")
+            prev_dat = asyncio.run(
+                pb_router.preview_dat_file(
+                    pid,
+                    file=up_prev,
+                    formatConfig=json.dumps({"preset": "NEP_FLAP"}),
+                    db=self.db,
+                    current_user=self.op_claims,
+                )
+            )
+        self.assertEqual(prev_dat["TotalLines"], 4)
+        self.assertEqual(prev_dat["ReadyCount"], 2)
+        self.assertEqual(prev_dat["DuplicateCount"], 1)
+        self.assertEqual(prev_dat["InvalidCount"], 1)
+
+        with dat_path.open("rb") as fh:
             up = UploadFile(file=fh, filename="flap.dat")
             imp = asyncio.run(
-                pb_router.import_dat_file(pid, file=up, formatConfig=None, db=self.db, current_user=self.op_claims)
+                pb_router.import_dat_file(
+                    pid,
+                    file=up,
+                    formatConfig=json.dumps({"preset": "NEP_FLAP"}),
+                    db=self.db,
+                    current_user=self.op_claims,
+                )
             )
-        self.assertEqual(imp["ImportedCount"], 2)
+        # All records (valid, duplicate, and invalid) must be imported into barcodes
+        self.assertEqual(imp["ImportedCount"], 4)
+        self.assertEqual(imp["ValidCount"], 2)
+        self.assertEqual(imp["DuplicateCount"], 1)
         self.assertEqual(imp["InvalidCount"], 1)
 
-        # Image correction
+        listed_bc = pb_router.list_project_barcodes(
+            pid, paperCode=None, search=None, page=1, pageSize=50, db=self.db, current_user=self.op_claims
+        )
+        self.assertEqual(listed_bc["Total"], 4)
+        for item in listed_bc["Items"]:
+            self.assertEqual(item["PROJECT_ID"], pid)
+            self.assertIsNone(item["COURSE"])
+            self.assertIsNone(item["FOLDER"])
+            self.assertIsNone(item["ERR"])
+            self.assertIsNone(item["ER1"])
+            self.assertIsNone(item["ER2"])
+
+        # Image correction (with duplicate & not_found folders + in-place rename)
         src_dir = Path(self.tmpdir.name) / "src_imgs"
         out_dir = Path(self.tmpdir.name) / "out_imgs"
-        exc_dir = Path(self.tmpdir.name) / "exc_imgs"
+        nf_dir = Path(self.tmpdir.name) / "not_found_imgs"
+        dup_dir = Path(self.tmpdir.name) / "dup_imgs"
         src_dir.mkdir()
         (src_dir / "wrong_name_1.jpg").write_bytes(b"img1")
         (src_dir / "12345600002.jpg").write_bytes(b"img2")
+        (src_dir / "dup_of_2.jpg").write_bytes(b"img2_dup")
         (src_dir / "unknown.jpg").write_bytes(b"img3")
 
         def fake_detect(path: str):
             name = Path(path).name
             if name == "wrong_name_1.jpg":
                 return "12345600001", None
-            if name == "12345600002.jpg":
+            if name == "dup_of_2.jpg":
                 return "12345600002", None
             return "99999999999", None
 
@@ -251,7 +316,8 @@ class ProjectWorkflowTests(unittest.TestCase):
                 pb_router.ProcessImagesDto(
                     SourceFolder=str(src_dir),
                     OutputFolder=str(out_dir),
-                    ExceptionFolder=str(exc_dir),
+                    NotFoundFolder=str(nf_dir),
+                    DuplicateFolder=str(dup_dir),
                 ),
                 self.db,
                 self.op_claims,
@@ -261,9 +327,42 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertEqual(log["CorrectedCount"], 1)
         self.assertEqual(log["UnchangedCount"], 1)
         self.assertEqual(log["UnmatchedCount"], 1)
+        self.assertEqual(log["Details"]["DuplicateCount"], 1)
         self.assertTrue((out_dir / "12345600001.jpg").exists())
         self.assertTrue((out_dir / "12345600002.jpg").exists())
-        self.assertTrue((exc_dir / "unknown.jpg").exists())
+        self.assertTrue((nf_dir / "unknown.jpg").exists())
+        self.assertTrue((dup_dir / "dup_of_2.jpg").exists())
+
+        # Matched rows get IMG='Y', FOLDER, IMG_PATH; unmatched row (123456*0003) stays untouched
+        after_bc = pb_router.list_project_barcodes(
+            pid, paperCode=None, search=None, page=1, pageSize=50, db=self.db, current_user=self.op_claims
+        )["Items"]
+        matched_001 = next(x for x in after_bc if x["BARCODE"] == "12345600001")
+        self.assertEqual(matched_001["IMG"], "Y")
+        self.assertEqual(matched_001["FOLDER"], out_dir.name)
+        self.assertEqual(matched_001["IMG_PATH"], str(out_dir / "12345600001.jpg"))
+        self.assertIsNone(matched_001["COURSE"])
+
+        unmatched_star = next(x for x in after_bc if x["BARCODE"] == "123456*0003")
+        self.assertIsNone(unmatched_star["IMG"])
+        self.assertIsNone(unmatched_star["FOLDER"])
+        self.assertIsNone(unmatched_star["IMG_PATH"])
+
+        # In-place mode (OutputFolder=None): renames wrong_name_1.jpg -> 12345600001.jpg inside src_dir
+        inplace_src = Path(self.tmpdir.name) / "inplace_imgs"
+        inplace_src.mkdir()
+        (inplace_src / "wrong_name_1.jpg").write_bytes(b"img1")
+        (inplace_src / "12345600002.jpg").write_bytes(b"img2")
+        with patch("app.services.image_correction_service.detect_barcode_from_image", side_effect=fake_detect):
+            pb_router.process_images(
+                pid,
+                pb_router.ProcessImagesDto(SourceFolder=str(inplace_src)),
+                self.db,
+                self.op_claims,
+            )
+        self.assertFalse((inplace_src / "wrong_name_1.jpg").exists())
+        self.assertTrue((inplace_src / "12345600001.jpg").exists())
+        self.assertTrue((inplace_src / "12345600002.jpg").exists())
 
         rep = pr_router.overview_report(pid, self.db, self.op_claims)
         self.assertEqual(rep["Stats"]["TotalCopiesReceived"], 30)

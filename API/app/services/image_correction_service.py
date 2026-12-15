@@ -14,31 +14,25 @@ from app.models import (
     ProcessingException,
 )
 from app.services.audit_service import log_project_audit
-from app.services.dat_decoder import DatFormatSpec, decode_dat_content
+from app.services.dat_decoder import decode_dat_content, resolve_dat_format
 from app.services.project_service import get_project_or_404
 
 VALID_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp"}
 
 
-def import_barcode_dat_file(
+def _analyze_barcode_dat_file(
     db: Session,
     project_id: int,
     raw_bytes: bytes,
     filename: str,
-    *,
     format_override: Optional[Dict[str, Any]] = None,
-    performed_by: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Workflow 2 (Section 6.1): Upload, decode via dat_decoder, validate, and import into `barcodes`.
-    """
     proj = get_project_or_404(db, project_id)
     cfg = proj.configuration
     if not cfg.enable_barcode_import:
         raise PermissionError("Barcode DAT File Import is disabled in Project Configuration.")
 
-    merged_fmt = {**(cfg.dat_format_config or {}), **(format_override or {})}
-    fmt_spec = DatFormatSpec.from_dict(merged_fmt)
+    fmt_spec = resolve_dat_format(cfg.dat_format_config, format_override)
 
     try:
         text_content = raw_bytes.decode("utf-8")
@@ -57,10 +51,138 @@ def import_barcode_dat_file(
     }
 
     seen_in_file = set()
-    inserted = 0
-    duplicates = 0
-    invalid = 0
-    failed = 0
+    ready_rows = []
+    duplicate_rows = []
+    invalid_rows = []
+    classified_rows = []
+    preview_rows: List[Dict[str, Any]] = []
+
+    for rec in decoded:
+        if not rec.is_valid:
+            reason = rec.error_reason or "Invalid DAT record"
+            invalid_rows.append(rec)
+            classified_rows.append((rec, "INVALID", reason))
+            if len(preview_rows) < 150:
+                preview_rows.append(
+                    {
+                        "Line": rec.line_number,
+                        "BARCODE": rec.barcode,
+                        "PAPER_CODE": rec.paper_code,
+                        "ROLLNO": rec.rollno,
+                        "Status": "INVALID",
+                        "Reason": reason,
+                    }
+                )
+            continue
+
+        b_key = rec.barcode.strip()
+        if b_key in seen_in_file or b_key in existing_barcodes:
+            reason = (
+                "Already imported in project."
+                if b_key in existing_barcodes
+                else "Duplicate barcode within DAT file."
+            )
+            duplicate_rows.append(rec)
+            classified_rows.append((rec, "DUPLICATE", reason))
+            if len(preview_rows) < 150:
+                preview_rows.append(
+                    {
+                        "Line": rec.line_number,
+                        "BARCODE": b_key,
+                        "PAPER_CODE": rec.paper_code,
+                        "ROLLNO": rec.rollno,
+                        "Status": "DUPLICATE",
+                        "Reason": reason,
+                    }
+                )
+            continue
+
+        seen_in_file.add(b_key)
+        ready_rows.append(rec)
+        classified_rows.append((rec, "READY", ""))
+        if len(preview_rows) < 150:
+            preview_rows.append(
+                {
+                    "Line": rec.line_number,
+                    "BARCODE": b_key,
+                    "PAPER_CODE": rec.paper_code,
+                    "ROLLNO": rec.rollno,
+                    "Status": "READY",
+                    "Reason": "",
+                }
+            )
+
+    # Sort all records by BARCODE (with line_number tie-breaker)
+    classified_rows.sort(
+        key=lambda item: (
+            (item[0].barcode or "").strip(),
+            (item[0].paper_code or "").strip(),
+            (item[0].rollno or "").strip(),
+            item[0].line_number,
+        )
+    )
+
+    raw_sample_lines = [
+        {"Line": r.line_number, "Text": r.raw_line, "Length": len(r.raw_line)}
+        for r in decoded[:5]
+    ]
+
+    return {
+        "proj": proj,
+        "fmt_spec": fmt_spec,
+        "decoded": decoded,
+        "ready_rows": ready_rows,
+        "duplicate_rows": duplicate_rows,
+        "invalid_rows": invalid_rows,
+        "classified_rows": classified_rows,
+        "preview_rows": preview_rows,
+        "raw_sample_lines": raw_sample_lines,
+    }
+
+
+def preview_barcode_dat_file(
+    db: Session,
+    project_id: int,
+    raw_bytes: bytes,
+    filename: str,
+    *,
+    format_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Preview extraction of a .DAT file using a selected format preset/offsets without inserting into DB.
+    """
+    analyzed = _analyze_barcode_dat_file(db, project_id, raw_bytes, filename, format_override)
+    return {
+        "ProjectId": project_id,
+        "Filename": filename,
+        "Format": analyzed["fmt_spec"].to_dict(),
+        "TotalLines": len(analyzed["decoded"]),
+        "ReadyCount": len(analyzed["ready_rows"]),
+        "DuplicateCount": len(analyzed["duplicate_rows"]),
+        "InvalidCount": len(analyzed["invalid_rows"]),
+        "RawSampleLines": analyzed["raw_sample_lines"],
+        "PreviewRows": analyzed["preview_rows"],
+        "Truncated": len(analyzed["decoded"]) > len(analyzed["preview_rows"]),
+    }
+
+
+def import_barcode_dat_file(
+    db: Session,
+    project_id: int,
+    raw_bytes: bytes,
+    filename: str,
+    *,
+    format_override: Optional[Dict[str, Any]] = None,
+    performed_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Upload, decode via dat_decoder, and import ALL records (valid, duplicate, and invalid)
+    into `barcodes` scoped by `project_id`. `course` is omitted and `folder` is left NULL
+    until mapped during image correction.
+    """
+    analyzed = _analyze_barcode_dat_file(db, project_id, raw_bytes, filename, format_override)
+    proj = analyzed["proj"]
+    fmt_spec = analyzed["fmt_spec"]
     now = datetime.now(timezone.utc)
     user_label = performed_by or "Operator"
 
@@ -68,62 +190,51 @@ def import_barcode_dat_file(
     exceptions_to_add: List[ProcessingException] = []
     sample_preview: List[Dict[str, Any]] = []
 
-    for rec in decoded:
-        if not rec.is_valid:
-            invalid += 1
+    for rec, row_status, reason in analyzed["classified_rows"]:
+        b_key = (rec.barcode or "").strip() or None
+        p_key = (rec.paper_code or "").strip() or None
+        r_key = (rec.rollno or "").strip() or None
+
+        if row_status in ("INVALID", "DUPLICATE"):
             exceptions_to_add.append(
                 ProcessingException(
                     project_id=project_id,
                     stage="DAT_IMPORT",
                     source_reference=f"{filename}:line:{rec.line_number}",
-                    detected_value=rec.barcode or rec.rollno or None,
-                    reason=rec.error_reason or "Invalid DAT record",
+                    detected_value=b_key or r_key or None,
+                    reason=reason or "DAT record flagged",
                     status="OPEN",
                     created_at=now,
                 )
             )
-            continue
 
-        b_key = rec.barcode.strip()
-        if b_key in seen_in_file or b_key in existing_barcodes:
-            duplicates += 1
-            exceptions_to_add.append(
-                ProcessingException(
-                    project_id=project_id,
-                    stage="DAT_IMPORT",
-                    source_reference=f"{filename}:line:{rec.line_number}",
-                    detected_value=b_key,
-                    reason="Duplicate barcode in DAT file or already imported in project.",
-                    status="OPEN",
-                    created_at=now,
-                )
-            )
-            continue
-
-        seen_in_file.add(b_key)
         br = BarcodeRecord(
             project_id=project_id,
-            course=rec.course,
-            folder=rec.folder,
+            course=None,
+            folder=None,
             barcode=b_key,
             copy_code=b_key,
-            paper_code=rec.paper_code,
-            rollno=rec.rollno,
+            paper_code=p_key,
+            rollno=r_key,
+            reg=None,
+            err=None,
+            chk=None,
+            er1=None,
+            er2=None,
             crby=user_label,
             crat=now,
             exam=proj.exam_name,
         )
         new_records.append(br)
-        inserted += 1
         if len(sample_preview) < 50:
             sample_preview.append(
                 {
                     "Line": rec.line_number,
-                    "COURSE": rec.course,
-                    "FOLDER": rec.folder,
-                    "BARCODE": b_key,
-                    "PAPER_CODE": rec.paper_code,
-                    "ROLLNO": rec.rollno,
+                    "PROJECT_ID": project_id,
+                    "BARCODE": b_key or "",
+                    "PAPER_CODE": p_key or "",
+                    "ROLLNO": r_key or "",
+                    "Status": row_status,
                 }
             )
 
@@ -135,11 +246,13 @@ def import_barcode_dat_file(
     summary = {
         "ProjectId": project_id,
         "Filename": filename,
-        "TotalLines": len(decoded),
-        "ImportedCount": inserted,
-        "DuplicateCount": duplicates,
-        "InvalidCount": invalid,
-        "FailedCount": failed,
+        "Format": fmt_spec.to_dict(),
+        "TotalLines": len(analyzed["decoded"]),
+        "ImportedCount": len(new_records),
+        "ValidCount": len(analyzed["ready_rows"]),
+        "DuplicateCount": len(analyzed["duplicate_rows"]),
+        "InvalidCount": len(analyzed["invalid_rows"]),
+        "FailedCount": 0,
         "SampleImported": sample_preview,
     }
     log_project_audit(
@@ -219,16 +332,22 @@ def detect_barcode_from_image(image_path: str) -> Tuple[Optional[str], Optional[
     return None, "No readable barcode detected on flap image."
 
 
-def _safe_copy_destination(dest_dir: Path, target_filename: str, source_file: Path) -> Tuple[Path, bool]:
-    """
-    Never overwrite an existing unrelated image (Section 11).
-    Returns (destination_path, collision_occurred).
-    """
-    target_path = dest_dir / target_filename
-    if not target_path.exists():
-        return target_path, False
-    # If the exact same filename already exists in output folder, avoid silent overwrite
-    return target_path, True
+def _copy_unique_file(src_file: Path, dest_dir: Path, preferred_name: str) -> Path:
+    """Copy src_file into dest_dir without overwriting an existing file."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    candidate = dest_dir / preferred_name
+    if not candidate.exists():
+        shutil.copy2(src_file, candidate)
+        return candidate
+    stem = Path(preferred_name).stem
+    suffix = Path(preferred_name).suffix
+    idx = 1
+    while True:
+        alt = dest_dir / f"{stem}_{idx}{suffix}"
+        if not alt.exists():
+            shutil.copy2(src_file, alt)
+            return alt
+        idx += 1
 
 
 def process_flap_image_correction(
@@ -237,17 +356,22 @@ def process_flap_image_correction(
     *,
     source_folder: str,
     output_folder: Optional[str] = None,
+    not_found_folder: Optional[str] = None,
+    duplicate_folder: Optional[str] = None,
     exception_folder: Optional[str] = None,
     performed_by: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Workflow 2 (Section 6.2-6.6):
-    - Scan source_folder for flap images
-    - Decode barcode on flap image
-    - Search decoded barcode in project's imported Barcodes table (and CopyCoding)
-    - Compare filename vs Copy Code; copy & rename into output_folder without overwriting unrelated files
-    - Copy unmatched/unreadable images into exception_folder and log exceptions
-    - Report missing flap images from Barcodes table
+    Flap Barcode Detection & Image Name Correction:
+    1. If image filename stem matches an existing valid barcode in `barcodes`, mark `img='Y'`,
+       `folder`, and `img_path` in `barcodes` (no rename needed).
+    2. If image filename does not match (wrong name), decode the 11-digit barcode from the image;
+       if valid and matched in `barcodes` (by decoded barcode or wrong filename entry), rename the
+       image to `<11-digit-barcode><ext>` and update/rename the `barcodes` entry (`barcode`,
+       `copy_code`, `img='Y'`, `folder`, `img_path`).
+    3. Duplicate images: keep the first image as-is and copy subsequent duplicates to `duplicate_folder`.
+    4. Images not found in `barcodes` (or unreadable/non-11-digit): copy to `not_found_folder`.
+    5. `barcodes` rows with no matching image are left untouched (status not updated).
     """
     proj = get_project_or_404(db, project_id)
     cfg = proj.configuration
@@ -258,10 +382,17 @@ def process_flap_image_correction(
     if not src.is_dir():
         raise FileNotFoundError(f"Source image folder does not exist: '{source_folder}'.")
 
-    out_dir = Path((output_folder or "").strip()) if (output_folder or "").strip() else (src.parent / f"{src.name}_corrected")
-    exc_dir = Path((exception_folder or "").strip()) if (exception_folder or "").strip() else (src.parent / f"{src.name}_exceptions")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    exc_dir.mkdir(parents=True, exist_ok=True)
+    in_place = not (output_folder or "").strip()
+    out_dir = src if in_place else Path(output_folder.strip())
+    nf_raw = (not_found_folder or exception_folder or "").strip()
+    not_found_dir = Path(nf_raw) if nf_raw else (src.parent / f"{src.name}_not_found")
+    dup_raw = (duplicate_folder or "").strip()
+    duplicate_dir = Path(dup_raw) if dup_raw else (src.parent / f"{src.name}_duplicate")
+
+    if not in_place:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    not_found_dir.mkdir(parents=True, exist_ok=True)
+    duplicate_dir.mkdir(parents=True, exist_ok=True)
 
     image_files = sorted(
         [p for p in src.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS]
@@ -275,18 +406,17 @@ def process_flap_image_correction(
     if not barcode_rows:
         raise ValueError("No imported Barcode records found for this project. Import a .DAT file first.")
 
-    barcode_lookup: Dict[str, BarcodeRecord] = {}
+    expected_digits = int(cfg.total_code_length or 11)
+
+    barcode_lookup: Dict[str, List[BarcodeRecord]] = {}
     for br in barcode_rows:
         if br.barcode:
-            barcode_lookup[br.barcode.strip().lower()] = br
+            barcode_lookup.setdefault(br.barcode.strip().lower(), []).append(br)
         if br.copy_code:
-            barcode_lookup[br.copy_code.strip().lower()] = br
-
-    copy_coding_set = {
-        (r[0] or "").strip().lower()
-        for r in db.query(CopyCoding.bcode).filter(CopyCoding.project_id == project_id).all()
-        if r[0]
-    }
+            k = br.copy_code.strip().lower()
+            lst = barcode_lookup.setdefault(k, [])
+            if br not in lst:
+                lst.append(br)
 
     user_label = performed_by or "Operator"
     now = datetime.now(timezone.utc)
@@ -295,7 +425,7 @@ def process_flap_image_correction(
         project_id=project_id,
         source_folder=str(src),
         output_folder=str(out_dir),
-        exception_folder=str(exc_dir),
+        exception_folder=str(not_found_dir),
         total_images=len(image_files),
         status="RUNNING",
         processed_by=user_label,
@@ -306,27 +436,105 @@ def process_flap_image_correction(
 
     corrected = 0
     unchanged = 0
-    unmatched = 0
+    not_found_count = 0
+    duplicate_count = 0
     failed = 0
     matched_record_ids = set()
+    seen_barcodes = set()
     mappings: List[ImageMapping] = []
     exceptions: List[ProcessingException] = []
+    remaining_files: List[Path] = []
 
+    def _mark_barcodes_matched(records: List[BarcodeRecord], code_val: str, dest_path: Path) -> None:
+        for m_br in records:
+            m_br.barcode = code_val
+            m_br.copy_code = code_val
+            m_br.img = "Y"
+            m_br.img_path = str(dest_path)
+            m_br.folder = out_dir.name[:150]
+            matched_record_ids.add(m_br.id)
+
+    # Pass 1: Direct filename match against `barcodes`
     for img_path in image_files:
+        stem_clean = img_path.stem.strip()
+        stem_key = stem_clean.lower()
+        if (
+            stem_key in barcode_lookup
+            and len(stem_clean) == expected_digits
+            and stem_clean.isdigit()
+        ):
+            matched_list = barcode_lookup[stem_key]
+            canonical_code = (matched_list[0].barcode or matched_list[0].copy_code or stem_clean).strip()
+            canonical_key = canonical_code.lower()
+
+            if canonical_key in seen_barcodes:
+                duplicate_count += 1
+                dup_dest = _copy_unique_file(img_path, duplicate_dir, img_path.name)
+                reason = f"Duplicate image for barcode '{canonical_code}'. Kept first image; copied duplicate to '{duplicate_dir.name}'."
+                mappings.append(
+                    ImageMapping(
+                        project_id=project_id,
+                        log_id=log_row.id,
+                        original_filename=img_path.name,
+                        corrected_filename=dup_dest.name,
+                        original_path=str(img_path),
+                        output_path=str(dup_dest),
+                        detected_barcode=canonical_code,
+                        copy_code=canonical_code,
+                        barcode_record_id=matched_list[0].id,
+                        status="DUPLICATE",
+                        remarks=reason,
+                        created_at=now,
+                    )
+                )
+                continue
+
+            seen_barcodes.add(canonical_key)
+            if in_place:
+                dest_path = img_path
+            else:
+                dest_path = out_dir / f"{canonical_code}{img_path.suffix}"
+                if not dest_path.exists():
+                    shutil.copy2(img_path, dest_path)
+
+            _mark_barcodes_matched(matched_list, canonical_code, dest_path)
+            unchanged += 1
+            mappings.append(
+                ImageMapping(
+                    project_id=project_id,
+                    log_id=log_row.id,
+                    original_filename=img_path.name,
+                    corrected_filename=dest_path.name,
+                    original_path=str(img_path),
+                    output_path=str(dest_path),
+                    detected_barcode=canonical_code,
+                    copy_code=canonical_code,
+                    barcode_record_id=matched_list[0].id,
+                    status="UNCHANGED",
+                    remarks="Filename matched Barcodes table; marked IMG='Y'.",
+                    created_at=now,
+                )
+            )
+        else:
+            remaining_files.append(img_path)
+
+    # Pass 2: Wrong-named / unmatched-filename images -> decode 11-digit barcode from image
+    for img_path in remaining_files:
         decoded_code, decode_err = detect_barcode_from_image(str(img_path))
-        if not decoded_code:
+        code_clean = (decoded_code or "").strip()
+
+        if not code_clean:
             failed += 1
-            exc_dest = exc_dir / img_path.name
-            if not exc_dest.exists():
-                shutil.copy2(img_path, exc_dest)
-            reason = decode_err or "Barcode unreadable on flap image."
+            not_found_count += 1
+            nf_dest = _copy_unique_file(img_path, not_found_dir, img_path.name)
+            reason = decode_err or "Barcode unreadable on flap image; copied to Not Found folder."
             mappings.append(
                 ImageMapping(
                     project_id=project_id,
                     log_id=log_row.id,
                     original_filename=img_path.name,
                     original_path=str(img_path),
-                    output_path=str(exc_dest),
+                    output_path=str(nf_dest),
                     status="FAILED",
                     remarks=reason,
                     created_at=now,
@@ -339,29 +547,29 @@ def process_flap_image_correction(
                     source_reference=str(img_path),
                     detected_value=None,
                     reason=reason,
-                    exception_path=str(exc_dest),
+                    exception_path=str(nf_dest),
                     status="OPEN",
                     created_at=now,
                 )
             )
             continue
 
-        matched_br = barcode_lookup.get(decoded_code.strip().lower())
-        if matched_br is None:
-            unmatched += 1
-            exc_dest = exc_dir / img_path.name
-            if not exc_dest.exists():
-                shutil.copy2(img_path, exc_dest)
-            reason = f"Decoded barcode '{decoded_code}' not found in imported Barcodes table."
+        if len(code_clean) != expected_digits or not code_clean.isdigit():
+            not_found_count += 1
+            nf_dest = _copy_unique_file(img_path, not_found_dir, img_path.name)
+            reason = (
+                f"Decoded barcode '{code_clean}' is not a valid {expected_digits}-digit code; "
+                f"copied to Not Found folder."
+            )
             mappings.append(
                 ImageMapping(
                     project_id=project_id,
                     log_id=log_row.id,
                     original_filename=img_path.name,
                     original_path=str(img_path),
-                    output_path=str(exc_dest),
-                    detected_barcode=decoded_code,
-                    status="UNMATCHED",
+                    output_path=str(nf_dest),
+                    detected_barcode=code_clean,
+                    status="NOT_FOUND",
                     remarks=reason,
                     created_at=now,
                 )
@@ -371,34 +579,32 @@ def process_flap_image_correction(
                     project_id=project_id,
                     stage="IMAGE_CORRECTION",
                     source_reference=str(img_path),
-                    detected_value=decoded_code,
+                    detected_value=code_clean,
                     reason=reason,
-                    exception_path=str(exc_dest),
+                    exception_path=str(nf_dest),
                     status="OPEN",
                     created_at=now,
                 )
             )
             continue
 
-        # Authoritative Copy Code (Section 6.4): from Barcodes / CopyCoding
-        correct_copy_code = (matched_br.copy_code or matched_br.barcode or decoded_code).strip()
-        if copy_coding_set and correct_copy_code.lower() not in copy_coding_set:
-            unmatched += 1
-            exc_dest = exc_dir / img_path.name
-            if not exc_dest.exists():
-                shutil.copy2(img_path, exc_dest)
-            reason = f"Copy Code '{correct_copy_code}' exists in Barcodes but is missing from generated CopyCoding records."
+        code_key = code_clean.lower()
+        stem_key = img_path.stem.strip().lower()
+        matched_list = barcode_lookup.get(code_key) or barcode_lookup.get(stem_key)
+
+        if not matched_list:
+            not_found_count += 1
+            nf_dest = _copy_unique_file(img_path, not_found_dir, img_path.name)
+            reason = f"Decoded barcode '{code_clean}' not found in Barcodes table; copied to Not Found folder."
             mappings.append(
                 ImageMapping(
                     project_id=project_id,
                     log_id=log_row.id,
                     original_filename=img_path.name,
                     original_path=str(img_path),
-                    output_path=str(exc_dest),
-                    detected_barcode=decoded_code,
-                    copy_code=correct_copy_code,
-                    barcode_record_id=matched_br.id,
-                    status="UNMATCHED",
+                    output_path=str(nf_dest),
+                    detected_barcode=code_clean,
+                    status="NOT_FOUND",
                     remarks=reason,
                     created_at=now,
                 )
@@ -408,67 +614,91 @@ def process_flap_image_correction(
                     project_id=project_id,
                     stage="IMAGE_CORRECTION",
                     source_reference=str(img_path),
-                    detected_value=decoded_code,
+                    detected_value=code_clean,
                     reason=reason,
-                    exception_path=str(exc_dest),
+                    exception_path=str(nf_dest),
                     status="OPEN",
                     created_at=now,
                 )
             )
             continue
 
-        target_filename = f"{correct_copy_code}{img_path.suffix}"
-        dest_path, collision = _safe_copy_destination(out_dir, target_filename, img_path)
-        if collision:
-            failed += 1
-            exc_dest = exc_dir / f"COLLISION_{img_path.name}"
-            if not exc_dest.exists():
-                shutil.copy2(img_path, exc_dest)
-            reason = f"Target image '{target_filename}' already exists in output folder; skipped to prevent overwrite."
+        if code_key in seen_barcodes:
+            duplicate_count += 1
+            dup_dest = _copy_unique_file(img_path, duplicate_dir, img_path.name)
+            reason = f"Duplicate image for barcode '{code_clean}'. Kept first image; copied duplicate to '{duplicate_dir.name}'."
             mappings.append(
                 ImageMapping(
                     project_id=project_id,
                     log_id=log_row.id,
                     original_filename=img_path.name,
-                    corrected_filename=target_filename,
+                    corrected_filename=dup_dest.name,
                     original_path=str(img_path),
-                    output_path=str(exc_dest),
-                    detected_barcode=decoded_code,
-                    copy_code=correct_copy_code,
-                    barcode_record_id=matched_br.id,
-                    status="FAILED",
+                    output_path=str(dup_dest),
+                    detected_barcode=code_clean,
+                    copy_code=code_clean,
+                    barcode_record_id=matched_list[0].id,
+                    status="DUPLICATE",
                     remarks=reason,
-                    created_at=now,
-                )
-            )
-            exceptions.append(
-                ProcessingException(
-                    project_id=project_id,
-                    stage="IMAGE_CORRECTION",
-                    source_reference=str(img_path),
-                    detected_value=decoded_code,
-                    reason=reason,
-                    exception_path=str(exc_dest),
-                    status="OPEN",
                     created_at=now,
                 )
             )
             continue
 
-        shutil.copy2(img_path, dest_path)
-        is_unchanged = img_path.stem.strip().lower() == correct_copy_code.lower()
-        if is_unchanged:
-            unchanged += 1
-            row_status = "UNCHANGED"
+        target_filename = f"{code_clean}{img_path.suffix}"
+        if in_place:
+            dest_path = src / target_filename
+            if dest_path.exists() and dest_path.resolve() != img_path.resolve():
+                duplicate_count += 1
+                dup_dest = _copy_unique_file(img_path, duplicate_dir, img_path.name)
+                reason = f"Target '{target_filename}' already exists in folder; copied duplicate to '{duplicate_dir.name}'."
+                mappings.append(
+                    ImageMapping(
+                        project_id=project_id,
+                        log_id=log_row.id,
+                        original_filename=img_path.name,
+                        corrected_filename=dup_dest.name,
+                        original_path=str(img_path),
+                        output_path=str(dup_dest),
+                        detected_barcode=code_clean,
+                        copy_code=code_clean,
+                        barcode_record_id=matched_list[0].id,
+                        status="DUPLICATE",
+                        remarks=reason,
+                        created_at=now,
+                    )
+                )
+                continue
+            if dest_path.resolve() != img_path.resolve():
+                img_path.rename(dest_path)
         else:
-            corrected += 1
-            row_status = "CORRECTED"
+            dest_path = out_dir / target_filename
+            if dest_path.exists():
+                duplicate_count += 1
+                dup_dest = _copy_unique_file(img_path, duplicate_dir, img_path.name)
+                reason = f"Target '{target_filename}' already exists in output folder; copied duplicate to '{duplicate_dir.name}'."
+                mappings.append(
+                    ImageMapping(
+                        project_id=project_id,
+                        log_id=log_row.id,
+                        original_filename=img_path.name,
+                        corrected_filename=dup_dest.name,
+                        original_path=str(img_path),
+                        output_path=str(dup_dest),
+                        detected_barcode=code_clean,
+                        copy_code=code_clean,
+                        barcode_record_id=matched_list[0].id,
+                        status="DUPLICATE",
+                        remarks=reason,
+                        created_at=now,
+                    )
+                )
+                continue
+            shutil.copy2(img_path, dest_path)
 
-        matched_br.img = "Y"
-        matched_br.img_path = str(dest_path)
-        matched_br.copy_code = correct_copy_code
-        matched_record_ids.add(matched_br.id)
-
+        seen_barcodes.add(code_key)
+        _mark_barcodes_matched(matched_list, code_clean, dest_path)
+        corrected += 1
         mappings.append(
             ImageMapping(
                 project_id=project_id,
@@ -477,35 +707,23 @@ def process_flap_image_correction(
                 corrected_filename=target_filename,
                 original_path=str(img_path),
                 output_path=str(dest_path),
-                detected_barcode=decoded_code,
-                copy_code=correct_copy_code,
-                barcode_record_id=matched_br.id,
-                status=row_status,
-                remarks="Filename matched Copy Code." if is_unchanged else f"Renamed from '{img_path.name}' to '{target_filename}'.",
+                detected_barcode=code_clean,
+                copy_code=code_clean,
+                barcode_record_id=matched_list[0].id,
+                status="CORRECTED",
+                remarks=f"Renamed '{img_path.name}' -> '{target_filename}' and updated Barcodes table.",
                 created_at=now,
             )
         )
 
-    # Identify missing flap images (Barcode records in project without matched image)
-    missing_count = 0
-    for br in barcode_rows:
-        if br.id not in matched_record_ids and not br.img_path:
-            missing_count += 1
-            exceptions.append(
-                ProcessingException(
-                    project_id=project_id,
-                    stage="IMAGE_CORRECTION",
-                    source_reference=f"barcodes:{br.id}",
-                    detected_value=br.barcode,
-                    reason=f"Missing flap image for imported barcode '{br.barcode}' (Paper {br.paper_code}).",
-                    status="OPEN",
-                    created_at=now,
-                )
-            )
+    # Leave unmatched rows in `barcodes` untouched (do NOT update status); compute missing count for summary only
+    missing_count = sum(
+        1 for br in barcode_rows if br.id not in matched_record_ids and not br.img_path
+    )
 
     log_row.corrected_count = corrected
     log_row.unchanged_count = unchanged
-    log_row.unmatched_count = unmatched
+    log_row.unmatched_count = not_found_count
     log_row.missing_count = missing_count
     log_row.failed_count = failed
     log_row.status = "COMPLETED"
@@ -513,9 +731,13 @@ def process_flap_image_correction(
         "TotalImages": len(image_files),
         "Corrected": corrected,
         "Unchanged": unchanged,
-        "Unmatched": unmatched,
+        "NotFound": not_found_count,
+        "DuplicateCount": duplicate_count,
         "MissingFlapImages": missing_count,
         "Failed": failed,
+        "NotFoundFolder": str(not_found_dir),
+        "DuplicateFolder": str(duplicate_dir),
+        "InPlace": in_place,
     }
 
     if mappings:

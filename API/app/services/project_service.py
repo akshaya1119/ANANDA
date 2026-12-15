@@ -11,8 +11,7 @@ VALID_WORKFLOW_TYPES = {"STANDARD_COPY_CODING", "ROLL_NUMBER_BASED", "THREE_FLAP
 ALLOWED_SORT_FIELDS = ("course_id", "paper_code", "center_id", "college_id", "rollno")
 
 DEFAULT_DAT_FORMAT = {
-    "course": "NEP_V",
-    "folder": "NEP_SEM_V_24_28",
+    "preset": "NEP_FLAP",
     "barcode_start": 41,
     "barcode_length": 11,
     "paper_code_start": 41,

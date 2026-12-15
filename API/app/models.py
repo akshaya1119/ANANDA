@@ -744,8 +744,7 @@ class ProjectConfiguration(Base):
         JSON,
         nullable=False,
         default=lambda: {
-            "course": "NEP_V",
-            "folder": "NEP_SEM_V_24_28",
+            "preset": "NEP_FLAP",
             "barcode_start": 41,
             "barcode_length": 11,
             "paper_code_start": 41,

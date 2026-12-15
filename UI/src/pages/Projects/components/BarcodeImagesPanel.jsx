@@ -1,58 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Upload, FolderOpen, Play, AlertCircle, CheckCircle2, FileCode } from 'lucide-react';
+import React, { useState } from 'react';
+import { FolderOpen, Play, AlertCircle, CheckCircle2 } from 'lucide-react';
 import API from '@/services/api';
 
 export default function BarcodeImagesPanel({ project }) {
   const cfg = project?.Configuration || {};
-  const [datFile, setDatFile] = useState(null);
-  const [importSummary, setImportSummary] = useState(null);
-  const [barcodes, setBarcodes] = useState([]);
-  const [totalBarcodes, setTotalBarcodes] = useState(0);
 
   const [sourceFolder, setSourceFolder] = useState('');
   const [outputFolder, setOutputFolder] = useState('');
-  const [exceptionFolder, setExceptionFolder] = useState('');
+  const [notFoundFolder, setNotFoundFolder] = useState('');
+  const [duplicateFolder, setDuplicateFolder] = useState('');
   const [imageResult, setImageResult] = useState(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
-
-  const loadBarcodes = async () => {
-    if (!project?.ID) return;
-    try {
-      const res = await API.get(`/projects/${project.ID}/barcodes`, { params: { pageSize: 50 } });
-      setBarcodes(res.data?.Items || []);
-      setTotalBarcodes(res.data?.Total || 0);
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  useEffect(() => {
-    loadBarcodes();
-  }, [project?.ID]);
-
-  const handleUploadDat = async (e) => {
-    e.preventDefault();
-    if (!datFile) return;
-    setMsg({ type: '', text: '' });
-    setBusy(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', datFile);
-      const res = await API.post(`/projects/${project.ID}/barcodes/import-dat`, fd);
-      setImportSummary(res.data);
-      setMsg({
-        type: 'success',
-        text: `Imported ${res.data.ImportedCount} barcode record(s) from ${res.data.Filename}.`,
-      });
-      await loadBarcodes();
-    } catch (err) {
-      setMsg({ type: 'error', text: err.response?.data?.Message || 'DAT import failed.' });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleProcessImages = async (e) => {
     e.preventDefault();
@@ -62,11 +22,11 @@ export default function BarcodeImagesPanel({ project }) {
       const res = await API.post(`/projects/${project.ID}/images/process`, {
         SourceFolder: sourceFolder,
         OutputFolder: outputFolder || null,
-        ExceptionFolder: exceptionFolder || null,
+        NotFoundFolder: notFoundFolder || null,
+        DuplicateFolder: duplicateFolder || null,
       });
       setImageResult(res.data);
-      setMsg({ type: 'success', text: 'Image correction batch completed.' });
-      await loadBarcodes();
+      setMsg({ type: 'success', text: 'Flap barcode detection & image correction completed.' });
     } catch (err) {
       setMsg({ type: 'error', text: err.response?.data?.Message || 'Image processing failed.' });
     } finally {
@@ -89,96 +49,26 @@ export default function BarcodeImagesPanel({ project }) {
         </div>
       )}
 
-      {/* Barcode DAT Upload */}
-      {cfg.EnableBarcodeImport && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-          <div className="flex items-center gap-2 font-bold text-slate-900">
-            <FileCode size={18} className="text-indigo-600" /> Barcode .DAT File Upload & Decoder
-          </div>
-          <form onSubmit={handleUploadDat} className="flex flex-wrap items-center gap-3">
-            <input
-              type="file"
-              accept=".dat,.txt,.csv"
-              onChange={(e) => setDatFile(e.target.files?.[0] || null)}
-              className="text-xs file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
-              required
-            />
-            <button
-              type="submit"
-              disabled={busy || !datFile}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <Upload size={15} /> Upload & Decode DAT
-            </button>
-          </form>
-
-          {importSummary && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2">
-              {[
-                ['Total Lines', importSummary.TotalLines, 'bg-slate-50 text-slate-800'],
-                ['Imported', importSummary.ImportedCount, 'bg-emerald-50 text-emerald-700'],
-                ['Duplicates', importSummary.DuplicateCount, 'bg-amber-50 text-amber-700'],
-                ['Invalid', importSummary.InvalidCount, 'bg-rose-50 text-rose-700'],
-                ['Failed', importSummary.FailedCount, 'bg-rose-50 text-rose-700'],
-              ].map(([lbl, val, cls]) => (
-                <div key={lbl} className={`p-3 rounded-lg border border-slate-200 ${cls}`}>
-                  <div className="text-[11px] font-medium">{lbl}</div>
-                  <div className="text-lg font-bold">{val}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-lg">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
-                <tr>
-                  <th className="py-2 px-3">Course</th>
-                  <th className="py-2 px-3">Folder</th>
-                  <th className="py-2 px-3">Barcode / Copy Code</th>
-                  <th className="py-2 px-3">Paper Code</th>
-                  <th className="py-2 px-3">Roll No</th>
-                  <th className="py-2 px-3">Image Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-mono">
-                {barcodes.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-4 text-center text-slate-400 font-sans">
-                      No barcode records imported for this project ({totalBarcodes}).
-                    </td>
-                  </tr>
-                ) : (
-                  barcodes.map((b) => (
-                    <tr key={b.ID}>
-                      <td className="py-1.5 px-3">{b.COURSE}</td>
-                      <td className="py-1.5 px-3">{b.FOLDER}</td>
-                      <td className="py-1.5 px-3 font-bold">{b.BARCODE}</td>
-                      <td className="py-1.5 px-3">{b.PAPER_CODE}</td>
-                      <td className="py-1.5 px-3">{b.ROLLNO}</td>
-                      <td className="py-1.5 px-3 font-sans">{b.IMG === 'Y' ? 'Matched' : 'Pending'}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* Image Folder Processing & Name Correction */}
       {cfg.EnableImageCorrection && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-          <div className="flex items-center gap-2 font-bold text-slate-900">
-            <FolderOpen size={18} className="text-indigo-600" /> Flap Barcode Detection & Image Name Correction
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <FolderOpen size={18} className="text-indigo-600" /> Flap Barcode Detection &amp; Image Name Correction
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Matches filename → marks IMG=&apos;Y&apos; &amp; folder/path; wrong names read 11-digit barcode &amp; rename both file &amp; table; copies unmatched to Not Found and extras to Duplicate.
+            </span>
           </div>
 
-          <form onSubmit={handleProcessImages} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <form onSubmit={handleProcessImages} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Source Scanned Folder Path</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Image Folder Path<span className="text-rose-500">*</span>
+              </label>
               <input
                 type="text"
-                placeholder="e.g. D:\Scans\Paper123456"
+                placeholder="e.g. Z:\NEP_SEM_V_24_28"
                 value={sourceFolder}
                 onChange={(e) => setSourceFolder(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
@@ -186,23 +76,39 @@ export default function BarcodeImagesPanel({ project }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Output Corrected Folder (Optional)</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Output Folder (Optional)
+              </label>
               <input
                 type="text"
-                placeholder="Defaults to <source>_corrected"
+                placeholder="Leave blank to rename in-place"
                 value={outputFolder}
                 onChange={(e) => setOutputFolder(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Exception Folder (Optional)</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Not Found Folder (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder="Defaults to <source>_not_found"
+                value={notFoundFolder}
+                onChange={(e) => setNotFoundFolder(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Duplicate Folder (Optional)
+              </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Defaults to <source>_exceptions"
-                  value={exceptionFolder}
-                  onChange={(e) => setExceptionFolder(e.target.value)}
+                  placeholder="Defaults to <source>_duplicate"
+                  value={duplicateFolder}
+                  onChange={(e) => setDuplicateFolder(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
                 />
                 <button
@@ -221,11 +127,11 @@ export default function BarcodeImagesPanel({ project }) {
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
                 {[
                   ['Total Images', imageResult.Log.TotalImages, 'bg-slate-50'],
-                  ['Corrected', imageResult.Log.CorrectedCount, 'bg-emerald-50 text-emerald-700'],
-                  ['Unchanged', imageResult.Log.UnchangedCount, 'bg-indigo-50 text-indigo-700'],
-                  ['Unmatched', imageResult.Log.UnmatchedCount, 'bg-amber-50 text-amber-700'],
-                  ['Missing Flaps', imageResult.Log.MissingCount, 'bg-orange-50 text-orange-700'],
-                  ['Failed / Unreadable', imageResult.Log.FailedCount, 'bg-rose-50 text-rose-700'],
+                  ['Matched (Same Name)', imageResult.Log.UnchangedCount, 'bg-indigo-50 text-indigo-700'],
+                  ['Renamed (11-Digit)', imageResult.Log.CorrectedCount, 'bg-emerald-50 text-emerald-700'],
+                  ['Duplicates', imageResult.Log.Details?.DuplicateCount ?? 0, 'bg-purple-50 text-purple-700'],
+                  ['Not Found', imageResult.Log.UnmatchedCount, 'bg-amber-50 text-amber-700'],
+                  ['Unreadable', imageResult.Log.FailedCount, 'bg-rose-50 text-rose-700'],
                 ].map(([lbl, val, cls]) => (
                   <div key={lbl} className={`p-3 rounded-lg border border-slate-200 ${cls}`}>
                     <div className="text-[11px] font-medium">{lbl}</div>
@@ -234,14 +140,28 @@ export default function BarcodeImagesPanel({ project }) {
                 ))}
               </div>
 
+              {imageResult.Log.Details && (
+                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap gap-4">
+                  <span>
+                    <strong>Mapped Folder:</strong> {imageResult.Log.OutputFolder}
+                  </span>
+                  <span>
+                    <strong>Not Found Folder:</strong> {imageResult.Log.Details.NotFoundFolder}
+                  </span>
+                  <span>
+                    <strong>Duplicate Folder:</strong> {imageResult.Log.Details.DuplicateFolder}
+                  </span>
+                </div>
+              )}
+
               <div className="max-h-60 overflow-y-auto border border-slate-200 rounded-lg">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
                     <tr>
                       <th className="py-2 px-3">Original Filename</th>
                       <th className="py-2 px-3">Detected Barcode</th>
-                      <th className="py-2 px-3">Copy Code</th>
-                      <th className="py-2 px-3">Corrected Filename</th>
+                      <th className="py-2 px-3">Barcode / Copy Code</th>
+                      <th className="py-2 px-3">Result Filename</th>
                       <th className="py-2 px-3">Status</th>
                       <th className="py-2 px-3">Remarks</th>
                     </tr>

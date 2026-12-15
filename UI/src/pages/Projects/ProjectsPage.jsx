@@ -5,6 +5,7 @@ import {
   Sliders,
   ClipboardCheck,
   Barcode,
+  FileCode,
   Image as ImageIcon,
   BarChart3,
   X,
@@ -16,6 +17,7 @@ import ProjectConfigPanel from '@/pages/Projects/components/ProjectConfigPanel';
 import CopyReceivingPanel from '@/pages/Projects/components/CopyReceivingPanel';
 import CopyCodingPanel from '@/pages/Projects/components/CopyCodingPanel';
 import CopyCodingWorkflowPanel from '@/pages/Projects/components/CopyCodingWorkflowPanel';
+import BarcodeImportPanel from '@/pages/Projects/components/BarcodeImportPanel';
 import BarcodeImagesPanel from '@/pages/Projects/components/BarcodeImagesPanel';
 import ProjectReportsPanel from '@/pages/Projects/components/ProjectReportsPanel';
 
@@ -67,8 +69,11 @@ export default function ProjectsPage() {
         icon: Barcode,
       });
     }
-    if (activeConfig.EnableBarcodeImport || activeConfig.EnableImageCorrection) {
-      tabs.push({ key: 'barcodes-images', label: 'Barcodes & Image Correction', icon: ImageIcon });
+    if (activeConfig.EnableBarcodeImport) {
+      tabs.push({ key: 'barcode-import', label: 'Barcode Import', icon: FileCode });
+    }
+    if (activeConfig.EnableImageCorrection) {
+      tabs.push({ key: 'image-correction', label: 'Image Correction', icon: ImageIcon });
     }
     tabs.push({ key: 'reports', label: 'Reports, Exceptions & Audit', icon: BarChart3 });
     return tabs;
@@ -186,7 +191,8 @@ export default function ProjectsPage() {
           )}
           {effectiveTab === 'receiving' && <CopyReceivingPanel projectId={activeProject.ID} />}
           {effectiveTab === 'copy-coding' && <CopyCodingPanel project={activeProject} />}
-          {effectiveTab === 'barcodes-images' && <BarcodeImagesPanel project={activeProject} />}
+          {effectiveTab === 'barcode-import' && <BarcodeImportPanel project={activeProject} />}
+          {effectiveTab === 'image-correction' && <BarcodeImagesPanel project={activeProject} />}
           {effectiveTab === 'reports' && <ProjectReportsPanel projectId={activeProject.ID} />}
         </>
       ) : (

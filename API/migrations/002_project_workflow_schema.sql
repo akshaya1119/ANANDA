@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS project_configurations (
     serial_digits               INTEGER NOT NULL DEFAULT 5,
     total_code_length           INTEGER NOT NULL DEFAULT 11,
     rollno_sort_order           JSONB NOT NULL DEFAULT '["course_id","paper_code","center_id","college_id","rollno"]'::jsonb,
-    dat_format_config           JSONB NOT NULL DEFAULT '{"course":"NEP_V","folder":"NEP_SEM_V_24_28","barcode_start":41,"barcode_length":11,"paper_code_start":41,"paper_code_length":6,"rollno_start":52,"rollno_length":12}'::jsonb,
+    dat_format_config           JSONB NOT NULL DEFAULT '{"preset":"NEP_FLAP","barcode_start":41,"barcode_length":11,"paper_code_start":41,"paper_code_length":6,"rollno_start":52,"rollno_length":12}'::jsonb,
     updated_by                  VARCHAR(120),
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
