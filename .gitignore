@@ -12,6 +12,7 @@
 # Environment configuration
 .env
 .env.*
+!.env.example
 env/
 [Ee]nv/
 
