@@ -8,9 +8,15 @@ services:
       - "1433:1433"
     volumes:
       - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1"
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
   identity:
     build: ./services/identity
+    command: sh -c "python migrate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 8001"
     environment:
       MSSQL_HOST: mssql
       MSSQL_PORT: "1433"
@@ -21,10 +27,12 @@ services:
     ports:
       - "8001:8001"
     depends_on:
-      - mssql
+      mssql:
+        condition: service_healthy
 
   masters:
     build: ./services/masters
+    command: sh -c "python migrate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 8002"
     environment:
       VKSU_MSSQL_HOST: mssql
       VKSU_MSSQL_PORT: "1433"
@@ -35,8 +43,10 @@ services:
     ports:
       - "8002:8002"
     depends_on:
-      - mssql
-      - identity
+      mssql:
+        condition: service_healthy
+      identity:
+        condition: service_started
 
 volumes:
   mssql-data:
