@@ -39,3 +39,6 @@ docs/
 # Python
 __pycache__/
 *.py[cod]
+
+# Worktrees (subagent-driven-development isolated workspaces)
+.worktrees/
