@@ -5,7 +5,21 @@ on:
   pull_request:
 
 jobs:
+  # Gate: fails with a clear message before any service container starts.
+  check-secret:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require SA password secret
+        env:
+          MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+        run: |
+          if [ -z "$MSSQL_PASSWORD" ]; then
+            echo "::error::Repo secret MSSQL_SA_PASSWORD is not set; refusing to run with no SA password." >&2
+            exit 1
+          fi
+
   test:
+    needs: check-secret
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -31,14 +45,6 @@ jobs:
       MSSQL_USER: sa
       MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
     steps:
-      - name: Require SA password secret
-        run: |
-          if [ -z "$MSSQL_PASSWORD" ]; then
-            echo "::error::Repo secret MSSQL_SA_PASSWORD is not set; refusing to run with no SA password." >&2
-            exit 1
-          fi
-        env:
-          MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
