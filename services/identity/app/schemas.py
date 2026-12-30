@@ -59,3 +59,17 @@ class PermissionOut(BaseModel):
     description: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class UserUniversityRoleCreate(BaseModel):
+    university_id: int
+    role_id: int
+
+
+class UserUniversityRoleOut(BaseModel):
+    id: int
+    user_id: int
+    university_id: int
+    role_id: int
+
+    model_config = {"from_attributes": True}

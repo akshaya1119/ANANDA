@@ -5,6 +5,7 @@ from app.database import get_db
 from app.main import app
 from app.models import Role, University, User, UserUniversityRole
 from app.security import decode_access_token, hash_password, create_access_token
+from app.services import auth_service
 
 
 @pytest.fixture
@@ -106,3 +107,39 @@ def test_validate_endpoint_accepts_valid_token(client, seeded_user):
     body = resp.json()
     assert body["valid"] is True
     assert body["claims"]["unique_name"] == "akmish"
+
+
+def test_login_inactive_user_returns_401(client, db_session, seeded_user):
+    seeded_user.is_active = False
+    db_session.commit()
+    resp = client.post("/auth/login", json={"username": "akmish", "password": "correct-pw"})
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("password", ["x" * 73, "\u00e9" * 37, "nul\x00byte"])
+@pytest.mark.parametrize("username", ["akmish", "no-such-user"])
+def test_login_password_bcrypt_rejects_returns_401(client, seeded_user, username, password):
+    resp = client.post("/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 401
+
+
+def test_resolve_role_uses_university_code_and_earliest_binding(db_session, seeded_user):
+    university = db_session.query(University).filter(University.code == "VKSU").one()
+    second = Role(name="operator")
+    db_session.add(second)
+    db_session.flush()
+    db_session.add(
+        UserUniversityRole(user_id=seeded_user.id, university_id=university.id, role_id=second.id)
+    )
+    db_session.commit()
+
+    assert auth_service.resolve_role_for_university(db_session, seeded_user.id, "VKSU") == "admin"
+    assert auth_service.resolve_role_for_university(db_session, seeded_user.id, "NOPE") == "guest"
+    assert auth_service.resolve_role_for_university(db_session, seeded_user.id, None) == "guest"
+
+
+def test_resolve_role_rejects_inactive_university(db_session, seeded_user):
+    db_session.query(University).filter(University.code == "VKSU").update({"is_active": False})
+    db_session.commit()
+    with pytest.raises(auth_service.InactiveUniversityError):
+        auth_service.resolve_role_for_university(db_session, seeded_user.id, "VKSU")
