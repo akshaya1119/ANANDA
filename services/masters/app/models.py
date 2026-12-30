@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, Unicode
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, Unicode, UniqueConstraint
 
 from app.database import Base
 
@@ -14,6 +14,7 @@ class Course(Base):
 
 class Semester(Base):
     __tablename__ = "semesters"
+    __table_args__ = (UniqueConstraint("course_id", "number", name="uq_semester_course_number"),)
 
     id = Column(Integer, primary_key=True)
     course_id = Column(Integer, ForeignKey("courses.id"), nullable=False)

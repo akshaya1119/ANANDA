@@ -3,6 +3,12 @@ from fastapi import Header, HTTPException, Depends
 
 from app.config import get_settings
 
+# shortcut: static copy of Identity's role->permission bindings, replace when tokens carry permissions
+ROLE_PERMISSIONS = {
+    "admin": {"masters.write"},
+    "operator": {"masters.write"},
+}
+
 
 async def validate_token(token: str) -> dict | None:
     settings = get_settings()
@@ -13,10 +19,10 @@ async def validate_token(token: str) -> dict | None:
                 json={"token": token},
             )
     except httpx.RequestError:
-        return None
+        raise HTTPException(status_code=503, detail="Identity service unavailable")
 
     if response.status_code != 200:
-        return None
+        raise HTTPException(status_code=503, detail="Identity service unavailable")
 
     body = response.json()
     if not body.get("valid"):
@@ -40,3 +46,11 @@ async def require_university_scope(claims: dict = Depends(get_current_claims)) -
     if not university_id:
         raise HTTPException(status_code=403, detail="Token is not scoped to a university")
     return university_id
+
+
+def require_permission(permission: str):
+    async def check(claims: dict = Depends(get_current_claims)) -> None:
+        if permission not in ROLE_PERMISSIONS.get(claims.get("role"), ()):
+            raise HTTPException(status_code=403, detail=f"Permission '{permission}' required")
+
+    return check

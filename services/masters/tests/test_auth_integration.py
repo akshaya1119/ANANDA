@@ -97,10 +97,10 @@ async def test_validate_token_returns_none_for_invalid_token(mock_identity_servi
 
 
 @pytest.mark.asyncio
-async def test_get_current_claims_raises_401_when_identity_service_unreachable(mock_identity_service_down):
+async def test_get_current_claims_raises_503_when_identity_service_unreachable(mock_identity_service_down):
     with pytest.raises(HTTPException) as exc_info:
         await get_current_claims(authorization="Bearer sometoken")
-    assert exc_info.value.status_code in (401, 503)
+    assert exc_info.value.status_code == 503
 
 
 @pytest.mark.asyncio
@@ -110,3 +110,23 @@ async def test_require_university_scope_uses_claim_not_request_param(mock_identi
     claims = {"university_id": "VKSU", "role": "operator"}
     scope = await require_university_scope(claims=claims)
     assert scope == "VKSU"
+
+
+@pytest.mark.asyncio
+async def test_get_current_claims_raises_503_when_identity_responds_non_200(
+    real_identity_service, mock_identity_service_valid_for_vksu, monkeypatch
+):
+    # No such prefix on the real service, so it answers 404
+    monkeypatch.setattr(
+        get_settings(), "IDENTITY_SERVICE_BASE_URL", f"{real_identity_service}/missing"
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await get_current_claims(authorization="Bearer sometoken")
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_get_current_claims_raises_401_for_token_identity_rejects(mock_identity_service_rejects):
+    with pytest.raises(HTTPException) as exc_info:
+        await get_current_claims(authorization="Bearer garbage-token")
+    assert exc_info.value.status_code == 401

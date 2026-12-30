@@ -67,7 +67,6 @@ def real_identity_service():
 @pytest.fixture
 def client(real_identity_service, monkeypatch):
     monkeypatch.setenv("IDENTITY_SERVICE_BASE_URL", real_identity_service)
-    monkeypatch.setenv("VKSU_MSSQL_PASSWORD", "x")
     get_settings.cache_clear()
 
     from app.main import app
@@ -78,16 +77,15 @@ def client(real_identity_service, monkeypatch):
         get_settings.cache_clear()
 
 
-@pytest.fixture
-def auth_header_for_vksu():
+def auth_header(role: str, university_id: str | None) -> dict:
     now = time.time()
     token = jwt.encode(
         {
             "nameid": "1",
             "unique_name": "akmish",
             "FullName": "A K Mishra",
-            "role": "operator",
-            "university_id": "VKSU",
+            "role": role,
+            "university_id": university_id,
             "nbf": now,
             "iat": now,
             "exp": now + 3600,
@@ -98,6 +96,11 @@ def auth_header_for_vksu():
         algorithm="HS256",
     )
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def auth_header_for_vksu():
+    return auth_header("operator", "VKSU")
 
 
 @pytest.fixture

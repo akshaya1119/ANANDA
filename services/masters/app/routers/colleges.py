@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 
-from app.auth_client import require_university_scope
+from app.auth_client import require_permission, require_university_scope
 from app.models import College
 from app.tenancy import resolve_university_db
 
@@ -30,7 +30,12 @@ def list_colleges(university_code: str = Depends(require_university_scope)):
         db.close()
 
 
-@router.post("/colleges", response_model=CollegeOut, status_code=201)
+@router.post(
+    "/colleges",
+    response_model=CollegeOut,
+    status_code=201,
+    dependencies=[Depends(require_permission("masters.write"))],
+)
 def create_college(body: CollegeIn, university_code: str = Depends(require_university_scope)):
     db = resolve_university_db(university_code)
     try:

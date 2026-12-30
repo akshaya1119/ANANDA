@@ -21,22 +21,46 @@ class ImportPreview(TypedDict):
     errors: list[ImportRowError]
 
 
+class ImportFileError(Exception):
+    """The uploaded file cannot be read as a table; the message is safe to show the user."""
+
+
+def _cell_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # Excel may store the code 305 as 305.0
+    return str(value).strip()
+
+
 def parse_upload(file_bytes: bytes, filename: str) -> list[dict]:
     if filename.lower().endswith(".xlsx"):
-        workbook = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
-        sheet = workbook.active
-        rows_iter = sheet.iter_rows(values_only=True)
-        header = [str(h).strip() if h is not None else "" for h in next(rows_iter)]
-        rows = []
-        for row in rows_iter:
-            if all(v is None for v in row):
-                continue
-            rows.append({header[i]: row[i] for i in range(len(header))})
-        return rows
+        try:
+            workbook = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
+            table = list(workbook.active.iter_rows(values_only=True))
+        except Exception as exc:  # openpyxl raises many unrelated types on corrupt files
+            raise ImportFileError("File is not a readable XLSX workbook") from exc
+    else:
+        try:
+            text = file_bytes.decode("utf-8-sig")
+            table = list(csv.reader(io.StringIO(text, newline="")))
+        except UnicodeDecodeError as exc:
+            raise ImportFileError(
+                "CSV file is not UTF-8 encoded; save it as 'CSV UTF-8' and retry"
+            ) from exc
+        except csv.Error as exc:
+            raise ImportFileError(f"CSV file could not be parsed: {exc}") from exc
 
-    text = file_bytes.decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(text))
-    return list(reader)
+    table = [[_cell_text(value) for value in row] for row in table]
+    rows = [dict(zip(table[0], row)) for row in table[1:] if any(row)]
+    if not rows:
+        raise ImportFileError("File contains no data rows")
+    return rows
+
+
+def _too_long(column: str, value: str) -> bool:
+    # NVARCHAR(n) counts UTF-16 units, not characters
+    return len(value.encode("utf-16-le")) // 2 > getattr(Course, column).type.length
 
 
 def diff_against_existing(db: Session, rows: list[dict]) -> ImportPreview:
@@ -55,22 +79,32 @@ def diff_against_existing(db: Session, rows: list[dict]) -> ImportPreview:
             )
             continue
 
+        too_long = [col for col in REQUIRED_COLUMNS if _too_long(col, row[col])]
+        if too_long:
+            errors.append(
+                {"row_number": index, "message": f"Value too long in column(s): {', '.join(too_long)}"}
+            )
+            continue
+
         code = row["code"]
-        if code in seen_codes:
+        # the database collation is case-insensitive
+        if code.casefold() in seen_codes:
             errors.append(
                 {"row_number": index, "message": f"Duplicate code '{code}' within file"}
             )
             continue
 
-        seen_codes.add(code)
+        seen_codes.add(code.casefold())
         valid_rows.append(row)
 
     existing_courses = (
-        db.query(Course).filter(Course.code.in_(seen_codes)).all() if seen_codes else []
+        db.query(Course).filter(Course.code.in_([row["code"] for row in valid_rows])).all()
+        if valid_rows
+        else []
     )
-    existing_codes = {course.code for course in existing_courses}
+    existing_codes = {course.code.strip().casefold() for course in existing_courses}
 
-    to_create = [row for row in valid_rows if row["code"] not in existing_codes]
-    to_update = [row for row in valid_rows if row["code"] in existing_codes]
+    to_create = [row for row in valid_rows if row["code"].casefold() not in existing_codes]
+    to_update = [row for row in valid_rows if row["code"].casefold() in existing_codes]
 
     return {"to_create": to_create, "to_update": to_update, "errors": errors}

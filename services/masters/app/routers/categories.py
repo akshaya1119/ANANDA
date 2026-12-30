@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 
-from app.auth_client import require_university_scope
+from app.auth_client import require_permission, require_university_scope
 from app.models import Category
 from app.tenancy import resolve_university_db
 
@@ -29,7 +29,12 @@ def list_categories(university_code: str = Depends(require_university_scope)):
         db.close()
 
 
-@router.post("/categories", response_model=CategoryOut, status_code=201)
+@router.post(
+    "/categories",
+    response_model=CategoryOut,
+    status_code=201,
+    dependencies=[Depends(require_permission("masters.write"))],
+)
 def create_category(body: CategoryIn, university_code: str = Depends(require_university_scope)):
     db = resolve_university_db(university_code)
     try:
