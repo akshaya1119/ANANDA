@@ -16,6 +16,9 @@ import MastersPage from '@/pages/Masters/MastersPage';
 import '@/App.css';
 
 function App() {
+  const stage = (import.meta.env.VITE_STAGE || '').toLowerCase().trim();
+  const basename = stage === 'prod' ? '/workportal' : '/';
+
   return (
     <AuthProvider>
       <ProjectProvider>

@@ -12,6 +12,7 @@
 # Environment configuration
 .env
 .env.*
+!.env.example
 env/
 [Ee]nv/
 
@@ -30,3 +31,15 @@ yarn-error.log*
 # SSMS Scripts
 Users_SSMS_Script.sql
 AdminLogs_SSMS_Script.sql
+
+
+# Documentation
+DOCS/
+docs/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Worktrees (subagent-driven-development isolated workspaces)
+.worktrees/
