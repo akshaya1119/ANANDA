@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 
 from app.auth_client import require_university_scope
 from app.models import Course, Paper, Semester
+from app.services.import_export_service import diff_against_existing, parse_upload
 from app.tenancy import resolve_university_db
 
 router = APIRouter(tags=["courses"])
@@ -55,6 +56,48 @@ def create_course(body: CourseIn, university_code: str = Depends(require_univers
             raise HTTPException(status_code=409, detail="Course code already exists")
         db.refresh(course)
         return course
+    finally:
+        db.close()
+
+
+@router.post("/courses/import/preview")
+async def preview_course_import(
+    file: UploadFile, university_code: str = Depends(require_university_scope)
+):
+    file_bytes = await file.read()
+    rows = parse_upload(file_bytes, file.filename)
+    db = resolve_university_db(university_code)
+    try:
+        return diff_against_existing(db, rows)
+    finally:
+        db.close()
+
+
+@router.post("/courses/import/commit")
+async def commit_course_import(
+    file: UploadFile, university_code: str = Depends(require_university_scope)
+):
+    file_bytes = await file.read()
+    rows = parse_upload(file_bytes, file.filename)
+    db = resolve_university_db(university_code)
+    try:
+        preview = diff_against_existing(db, rows)
+        try:
+            for row in preview["to_create"]:
+                db.add(Course(code=row["code"], name=row["name"]))
+            for row in preview["to_update"]:
+                db.query(Course).filter(Course.code == row["code"]).update(
+                    {"name": row["name"]}
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return {
+            "created": len(preview["to_create"]),
+            "updated": len(preview["to_update"]),
+            "errors": preview["errors"],
+        }
     finally:
         db.close()
 
