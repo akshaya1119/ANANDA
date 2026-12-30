@@ -16,7 +16,7 @@ jobs:
         image: mcr.microsoft.com/mssql/server:2022-latest
         env:
           ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD || 'CiTest_Passw0rd!' }}
+          MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
         ports:
           - 1433:1433
         options: >-
@@ -29,8 +29,16 @@ jobs:
       MSSQL_HOST: localhost
       MSSQL_PORT: "1433"
       MSSQL_USER: sa
-      MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD || 'CiTest_Passw0rd!' }}
+      MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
     steps:
+      - name: Require SA password secret
+        run: |
+          if [ -z "$MSSQL_PASSWORD" ]; then
+            echo "::error::Repo secret MSSQL_SA_PASSWORD is not set; refusing to run with no SA password." >&2
+            exit 1
+          fi
+        env:
+          MSSQL_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
