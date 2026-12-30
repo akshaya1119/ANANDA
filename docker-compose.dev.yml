@@ -9,5 +9,34 @@ services:
     volumes:
       - mssql-data:/var/opt/mssql
 
+  identity:
+    build: ./services/identity
+    environment:
+      MSSQL_HOST: mssql
+      MSSQL_PORT: "1433"
+      MSSQL_DATABASE: identity
+      MSSQL_USER: sa
+      MSSQL_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in your shell or .env}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me-but-long-enough-for-hs256}
+    ports:
+      - "8001:8001"
+    depends_on:
+      - mssql
+
+  masters:
+    build: ./services/masters
+    environment:
+      VKSU_MSSQL_HOST: mssql
+      VKSU_MSSQL_PORT: "1433"
+      VKSU_MSSQL_DATABASE: DB_VKSU
+      VKSU_MSSQL_USER: sa
+      VKSU_MSSQL_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in your shell or .env}
+      IDENTITY_SERVICE_BASE_URL: http://identity:8001
+    ports:
+      - "8002:8002"
+    depends_on:
+      - mssql
+      - identity
+
 volumes:
   mssql-data:
